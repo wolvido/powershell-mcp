@@ -4,7 +4,7 @@ Read, search and edit files or run PowerShell 7 commands and interactive termina
 model connected to a local stdio MCP client. The client starts the server
 and exposes its tools to the model. No model-specific SDK or API key is required.
 
-**Access** Â· Tools execute arbitrary commands with the Windows permissions
+**Access** · Tools execute arbitrary commands with the Windows permissions
 of the server account. Connect only trusted clients. Terminal input can
 appear in the transcript.
 
@@ -90,7 +90,7 @@ for CRLF files. It checks the original contents again before replacing the file.
 
 The default working directory is inherited from the server. One-shot calls
 start a fresh process with profiles disabled and a 60-second default timeout
-(1â€“3600 seconds). Each output stream retains its first MiB. Check
+(1–3600 seconds). Each output stream retains its first MiB. Check
 `stdout_truncated`, `stderr_truncated`, `timed_out` and `exit_code`.
 PowerShell errors stop the script by default.
 
@@ -110,7 +110,7 @@ Send a carriage return (\r) to submit a line or \u0003 for Ctrl+C.
 Terminal output combines stdout and stderr and can include input echo and
 ANSI control sequences. Reads consume new output. Poll until done is true.
 Each terminal keeps the latest 1,048,576 unread characters and reports overflow
-with `truncated`. The default lifetime is one hour (1â€“86400 seconds).
+with `truncated`. The default lifetime is one hour (1–86400 seconds).
 Each server holds 16 sessions, evicting completed sessions when full.
 Sessions belong to one server process. Disconnecting ends its running jobs.
 
