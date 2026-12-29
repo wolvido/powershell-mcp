@@ -12,9 +12,13 @@ from typing import Annotated, BinaryIO
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
+from powershell_files import edit_file, read_file, search_content
 from powershell_terminal import Terminal
 
 server = FastMCP("PowerShell")
+server.add_tool(read_file)
+server.add_tool(edit_file)
+server.add_tool(search_content)
 OUTPUT_LIMIT = 1024 * 1024
 
 
