@@ -1,5 +1,6 @@
 """Local stdio MCP server for PowerShell 7 on Windows."""
 
+import asyncio
 import os
 import shutil
 import subprocess
@@ -10,6 +11,8 @@ from typing import Annotated, BinaryIO
 
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
+
+from powershell_terminal import Terminal
 
 server = FastMCP("PowerShell")
 OUTPUT_LIMIT = 1024 * 1024
@@ -24,8 +27,17 @@ def capture(stream: BinaryIO, output: bytearray) -> None:
                 output.extend(chunk[:remaining])
 
 
+def resolve_shell(cwd):
+    shell = os.getenv("POWERSHELL_MCP_EXE") or shutil.which("pwsh.exe")
+    if not shell:
+        raise RuntimeError("Install PowerShell 7 or set POWERSHELL_MCP_EXE")
+    if cwd is not None and not Path(cwd).is_dir():
+        raise ValueError(f"Invalid working directory: {cwd}")
+    return shell
+
+
 @server.tool()
-def run_powershell(
+async def run_powershell(
     command: Annotated[str, Field(min_length=1)],
     cwd: str | None = None,
     timeout_seconds: Annotated[int, Field(ge=1, le=3600)] = 60,
@@ -36,12 +48,11 @@ def run_powershell(
     have the server user's permissions. Return stdout, stderr, exit code,
     timeout status and truncation flags. No state persists across calls.
     """
-    shell = os.getenv("POWERSHELL_MCP_EXE") or shutil.which("pwsh.exe")
-    if not shell:
-        raise RuntimeError("Install PowerShell 7 or set POWERSHELL_MCP_EXE")
-    if cwd is not None and not Path(cwd).is_dir():
-        raise ValueError(f"Invalid working directory: {cwd}")
+    return await asyncio.to_thread(run_script, command, cwd, timeout_seconds)
 
+
+def run_script(command, cwd, timeout_seconds):
+    shell = resolve_shell(cwd)
     buffers = {"stdout": bytearray(), "stderr": bytearray()}
     with tempfile.TemporaryDirectory() as folder:
         script = Path(folder, "command.ps1")
@@ -87,6 +98,65 @@ def run_powershell(
         result[name] = buffer[:OUTPUT_LIMIT].decode("utf-8", errors="replace")
         result[name + "_truncated"] = len(buffer) > OUTPUT_LIMIT
     return result
+
+
+sessions: dict[str, Terminal] = {}
+Wait = Annotated[int, Field(ge=0, le=30000)]
+
+
+def lookup(session_id):
+    if session_id not in sessions:
+        raise ValueError("Unknown or expired session ID")
+    return sessions[session_id]
+
+
+@server.tool()
+async def start_powershell(
+    command: str | None = None,
+    cwd: str | None = None,
+    timeout_seconds: Annotated[int, Field(ge=1, le=86400)] = 3600,
+    wait_ms: Wait = 0,
+) -> dict:
+    """Start a background command or omit command for a persistent interactive shell.
+    Use the returned session_id to poll, write input or stop. Timeout covers the
+    whole session. Output includes terminal escapes and may echo input.
+    """
+    if len(sessions) >= 16:
+        for key, session in sessions.items():
+            if session.done:
+                del sessions[key]
+                break
+        else:
+            raise ValueError("Stop a running session first (16 active sessions)")
+    terminal = Terminal(resolve_shell(cwd), command, cwd, timeout_seconds)
+    sessions[terminal.id] = terminal
+    return await terminal.read(wait_ms)
+
+
+@server.tool()
+async def poll_powershell(session_id: str, wait_ms: Wait = 1000) -> dict:
+    """Consume new terminal output, waiting up to wait_ms for data or completion."""
+    return await lookup(session_id).read(wait_ms)
+
+
+@server.tool()
+async def write_powershell(session_id: str, text: str, wait_ms: Wait = 250) -> dict:
+    """Send literal input. Append a carriage return to submit a line. Return new output."""
+    session = lookup(session_id)
+    if session.done or session.reason:
+        raise ValueError("Session ended. Poll for final output.")
+    session.pty.write(text)
+    return await session.read(wait_ms)
+
+
+@server.tool()
+async def stop_powershell(session_id: str) -> dict:
+    """Stop this terminal and its children, returning final output and status."""
+    session = lookup(session_id)
+    session.stop("stopped")
+    await asyncio.shield(session.task)
+    return await session.read(0)
+
 
 
 def main() -> None:

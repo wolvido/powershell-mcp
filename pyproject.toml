@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "powershell-mcp"
-version = "0.1.0"
+version = "0.2.0"
 description = "Run local PowerShell 7 commands through MCP on Windows"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -14,7 +14,7 @@ dynamic = ["dependencies"]
 powershell-mcp = "powershell_mcp:main"
 
 [tool.setuptools]
-py-modules = ["powershell_mcp"]
+py-modules = ["powershell_mcp", "powershell_terminal"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}

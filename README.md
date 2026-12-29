@@ -1,60 +1,91 @@
 # PowerShell MCP
 
-Run PowerShell 7 scripts on Windows from a local MCP client over stdio.
-Each call starts a fresh, non-interactive process with profiles disabled.
-The client can run arbitrary code with your Windows account’s permissions.
-Connect only trusted clients.
+Run PowerShell 7 commands and interactive terminals on Windows from any
+model connected to a local stdio MCP client. The client starts the server
+and exposes its tools to the model. No model-specific SDK or API key is required.
+
+**Access** · Tools execute arbitrary commands with the Windows permissions
+of the server account. Connect only trusted clients. Terminal input can
+appear in the transcript.
 
 ## Install
 
-Use Python 3.12 or later, Git and PowerShell 7. Run these commands in PowerShell.
+Use Windows 10 (1809 or newer) or Windows 11, Git, Python 3.12 and PowerShell 7.
 
 ~~~powershell
 git clone https://github.com/wolvido/powershell-mcp.git
 Set-Location powershell-mcp
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install .
+(Resolve-Path .\.venv\Scripts\powershell-mcp.exe).Path
 ~~~
 
-## Connect
+## Connect a client
 
-For Codex, register the installed launcher from the checkout.
-
-~~~powershell
-codex mcp add powershell --env "POWERSHELL_MCP_EXE=$((Get-Command pwsh.exe).Source)" -- (Resolve-Path .\.venv\Scripts\powershell-mcp.exe).Path
-codex mcp get powershell
-~~~
-
-For other stdio clients, use the absolute path to the same executable as the
-server command. The launcher finds pwsh.exe on PATH unless you set
-POWERSHELL_MCP_EXE to its absolute path.
-
-## Run a script
-
-Ask your client to call `run_powershell` with these arguments.
+Select local stdio transport and use the printed launcher path as the command
+with no arguments. For clients using the common JSON format, replace the
+example path with yours.
 
 ~~~json
 {
-  "command": "$PSVersionTable.PSVersion.ToString()\nGet-Location",
-  "cwd": "C:\\Windows",
-  "timeout_seconds": 30
+  "mcpServers": {
+    "powershell": {
+      "command": "D:\\repo\\powershell-mcp\\.venv\\Scripts\\powershell-mcp.exe",
+      "args": []
+    }
+  }
 }
 ~~~
 
-Only `command` is required. The directory defaults to the server’s working
-directory. The timeout defaults to 60 seconds and accepts 1 to 3600 seconds.
-The server attempts to stop the process tree on timeout.
+The server finds pwsh.exe on PATH. Set the server environment variable
+POWERSHELL_MCP_EXE to an absolute executable path to select another installation.
+Reload the connection. Ask the model to list tools and run
+`$PSVersionTable.PSVersion.ToString()` with `run_powershell`.
 
-The result includes `exit_code`, `timed_out`, `stdout` and `stderr`.
-Each stream retains its first MiB of UTF-8 output. Check `stdout_truncated`
-and `stderr_truncated` for clipping. PowerShell errors stop the script by
-default. Use an explicit `exit` to override the last native exit code.
-Use a single multiline command for steps that share variables or functions.
+## Choose a tool
+
+| Tool | Use |
+| --- | --- |
+| `run_powershell` | Wait for a single script with separate stdout, stderr and exit code. |
+| `start_powershell` | Start a terminal and return a session ID. Supply a script for a job or omit it for a persistent shell. |
+| `poll_powershell` | Read new terminal output and check completion. |
+| `write_powershell` | Send text or control characters to a running terminal. |
+| `stop_powershell` | Terminate a session and its child processes. |
+
+### One command
+
+~~~json
+{"command":"Get-Location","cwd":"C:\\Windows","timeout_seconds":30}
+~~~
+
+The default working directory is inherited from the server. One-shot calls
+start a fresh process with profiles disabled and a 60-second default timeout
+(1–3600 seconds). Each output stream retains its first MiB. Check
+`stdout_truncated`, `stderr_truncated`, `timed_out` and `exit_code`.
+PowerShell errors stop the script by default.
+
+### Interactive example
+
+Call each tool with the arguments below, substituting the returned session ID.
+
+~~~text
+start_powershell  {"cwd":"C:\\Windows"}
+write_powershell  {"session_id":"ID","text":"$answer = 42\r"}
+write_powershell  {"session_id":"ID","text":"Write-Output $answer\r"}
+poll_powershell   {"session_id":"ID","wait_ms":2000}
+write_powershell  {"session_id":"ID","text":"exit\r"}
+~~~
+
+Send a carriage return (\r) to submit a line or \u0003 for Ctrl+C.
+Terminal output combines stdout and stderr and can include input echo and
+ANSI control sequences. Reads consume new output. Poll until done is true.
+Each terminal keeps the latest 1,048,576 unread characters and reports overflow
+with `truncated`. The default lifetime is one hour (1–86400 seconds).
+Each server holds 16 sessions, evicting completed sessions when full.
+Sessions belong to one server process. Disconnecting ends its running jobs.
 
 ## Build a wheel
 
 ~~~powershell
 .\.venv\Scripts\python.exe -m pip wheel --no-deps --wheel-dir dist .
 ~~~
-
-Remove the Codex connection with `codex mcp remove powershell`.
